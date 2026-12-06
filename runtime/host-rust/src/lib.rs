@@ -2,6 +2,7 @@ mod app_metadata;
 mod backend_bridge;
 mod platform_bridge;
 mod bypass_tile;
+mod ime_bridge;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 use std::ffi::{CStr, CString};
@@ -496,6 +497,7 @@ fn duchamp_haptic_init(activity: *mut ANativeActivity) {
     }
 
     DUCHAMP_HAPTIC_ACTIVITY.store(activity as usize, std::sync::atomic::Ordering::Release);
+    crate::ime_bridge::set_activity(activity as usize);
 
     let choreographer = unsafe { duchamp_haptic_choreographer_get_instance() };
     DUCHAMP_HAPTIC_CHOREOGRAPHER.store(choreographer as usize, std::sync::atomic::Ordering::Release);
@@ -2550,6 +2552,12 @@ unsafe fn start_flutter(
 
     put_usize(
         &mut project,
+        OFF_PROJECT_PLATFORM_MESSAGE_CALLBACK,
+        crate::ime_bridge::duchamp_platform_message_callback as *const () as usize,
+    );
+
+    put_usize(
+        &mut project,
         OFF_PROJECT_VSYNC_CALLBACK,
         flutter_vsync_callback as *const () as usize,
     );
@@ -2614,6 +2622,9 @@ unsafe fn start_flutter(
         };
         *guard = engine as usize;
     }
+
+    // The system-IME bridge drives flutter/textinput through this engine.
+    crate::ime_bridge::set_engine(engine as usize);
 
     unsafe { &*state }
         .vsync
