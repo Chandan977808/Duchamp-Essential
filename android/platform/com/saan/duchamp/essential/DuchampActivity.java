@@ -714,6 +714,95 @@ public final class DuchampActivity extends NativeActivity {
     private static native void nativeBack(int phase, float progress, int edge);
     private static native void nativeOpenBypassSettings();
 
+    // ---- System soft keyboard bridge (flutter/textinput, see ime_bridge.rs) ----
+    // The engine drives the IME through these methods. A hidden 1x1 alpha-0
+    // anchor EditText owns focus so the real system keyboard opens (with
+    // autocorrect and suggestions), and its edits are forwarded to the
+    // framework as TextInputClient.updateEditingState messages.
+    private android.widget.EditText imeAnchor;
+    private boolean imePushing;
+
+    private void ensureImeAnchor() {
+        if (imeAnchor != null) return;
+        android.widget.EditText anchor = new android.widget.EditText(this);
+        anchor.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        anchor.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        anchor.setSingleLine(true);
+        anchor.setCursorVisible(false);
+        anchor.setAlpha(0f);
+        ((android.view.ViewGroup) getWindow().getDecorView()).addView(
+                anchor,
+                new android.widget.FrameLayout.LayoutParams(1, 1));
+        anchor.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (imePushing || imeAnchor == null) return;
+                int length = s.length();
+                int start = imeAnchor.getSelectionStart();
+                int end = imeAnchor.getSelectionEnd();
+                if (start < 0) start = length;
+                if (end < 0) end = start;
+                duchampImeUpdate(s.toString(), Math.min(start, end), Math.max(start, end));
+            }
+        });
+        anchor.setOnEditorActionListener((v, actionId, event) -> {
+            int code = 0;
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO) code = 1;
+            else if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) code = 2;
+            else if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_NEXT) code = 3;
+            duchampImeAction(code);
+            return true;
+        });
+        imeAnchor = anchor;
+    }
+
+    /** Called from ime_bridge.rs on TextInput.setClient: clear stale anchor text. */
+    public void duchampImeReset() {
+        ensureImeAnchor();
+        imePushing = true;
+        imeAnchor.setText("");
+        imePushing = false;
+    }
+
+    /** Called from ime_bridge.rs on TextInput.show: focus the anchor, open the IME. */
+    public void duchampImeShow() {
+        ensureImeAnchor();
+        imeAnchor.requestFocus();
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(imeAnchor, 0);
+    }
+
+    /** Called from ime_bridge.rs on TextInput.hide / clearClient. */
+    public void duchampImeHide() {
+        if (imeAnchor == null) return;
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(imeAnchor.getWindowToken(), 0);
+        imeAnchor.clearFocus();
+    }
+
+    /** Called from ime_bridge.rs on TextInput.setEditingState: mirror framework state. */
+    public void duchampImeSetState(String text, int base, int extent) {
+        ensureImeAnchor();
+        imePushing = true;
+        imeAnchor.setText(text);
+        int length = text == null ? 0 : text.length();
+        if (base < 0 || base > length) base = length;
+        if (extent < 0 || extent > length) extent = base;
+        try {
+            imeAnchor.setSelection(Math.min(base, extent));
+        } catch (Throwable ignored) {
+            // Selection can land in odd spots during rapid updates; clamped caret is fine.
+        }
+        imePushing = false;
+    }
+
+    private static native void duchampImeUpdate(String text, int selBase, int selExtent);
+    private static native void duchampImeAction(int action);
+
     @Override protected void onCreate(Bundle state) {
         current = this;
         super.onCreate(state);
