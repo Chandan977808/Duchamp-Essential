@@ -16,6 +16,7 @@ pub const OFF_PROJECT_ASSETS_PATH: usize = 8;
 pub const OFF_PROJECT_ICU_DATA_PATH: usize = 32;
 pub const OFF_PROJECT_COMMAND_LINE_ARGC: usize = 40;
 pub const OFF_PROJECT_COMMAND_LINE_ARGV: usize = 48;
+pub const OFF_PROJECT_PLATFORM_MESSAGE_CALLBACK: usize = 56;
 pub const OFF_PROJECT_VM_DATA: usize = 64;
 pub const OFF_PROJECT_VM_DATA_SIZE: usize = 72;
 pub const OFF_PROJECT_VM_INSTRUCTIONS: usize = 80;
