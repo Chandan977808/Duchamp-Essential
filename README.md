@@ -226,7 +226,7 @@ ui/flutter/             Flutter AOT interface
 
 ## Support
 
-- Questions, bug reports and updates: [Telegram support group](https://t.me/saan_os_discussion)
+- Questions, bug reports and updates: [Telegram support group](https://t.me/saan_os_discussions)
 - If you like Ruyi Kernel, you can support its development: **[Donate](https://t.me/saan_os/80)**
 
 ## License
