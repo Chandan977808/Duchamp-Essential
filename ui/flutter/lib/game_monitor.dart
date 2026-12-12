@@ -405,6 +405,7 @@ class _GameMonitorScreenState extends State<GameMonitorScreen>
                 value: overlayEnabled,
                 onChanged: loaded
                     ? (v) {
+                        DuchampHaptics.toggle(v);
                         overlayEnabled = v;
                         _save();
                       }
@@ -419,6 +420,7 @@ class _GameMonitorScreenState extends State<GameMonitorScreen>
                 value: recordHistory,
                 onChanged: loaded
                     ? (v) {
+                        DuchampHaptics.toggle(v);
                         recordHistory = v;
                         _save();
                       }
@@ -433,6 +435,7 @@ class _GameMonitorScreenState extends State<GameMonitorScreen>
                 value: locked,
                 onChanged: loaded
                     ? (v) {
+                        DuchampHaptics.toggle(v);
                         locked = v;
                         _save();
                       }
@@ -449,6 +452,7 @@ class _GameMonitorScreenState extends State<GameMonitorScreen>
                 value: details,
                 onChanged: loaded
                     ? (v) {
+                        DuchampHaptics.toggle(v);
                         details = v;
                         _save();
                       }
@@ -558,7 +562,10 @@ class _MonitorAppPickerState extends State<_MonitorAppPicker> {
             contentPadding: EdgeInsets.zero,
             title: const Text('Show system apps'),
             value: system,
-            onChanged: (v) => setState(() => system = v),
+            onChanged: (v) {
+              DuchampHaptics.toggle(v);
+              setState(() => system = v);
+            },
           ),
           Expanded(
             child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -630,6 +637,7 @@ class _MonitorAppPickerState extends State<_MonitorAppPicker> {
                       value: widget.selected.contains(pkg),
                       onChanged: (v) {
                         final on = v == true;
+                        DuchampHaptics.toggle(on);
                         setState(() {
                           if (on) {
                             widget.selected.add(pkg);
