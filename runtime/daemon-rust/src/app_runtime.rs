@@ -71,6 +71,7 @@ fn key(control: &Control) -> String {
         Control::Gpu => "gpu".into(),
         Control::Refresh => "refresh".into(),
         Control::CpuCores => "cores".into(),
+        Control::Thermal => "thermal".into(),
         Control::CpuRange(p) => format!("range{p}"),
         Control::CpuGovernor(p) => format!("governor{p}"),
     }
@@ -81,6 +82,7 @@ fn control(key: &str) -> Option<Control> {
         "gpu" => Some(Control::Gpu),
         "refresh" => Some(Control::Refresh),
         "cores" => Some(Control::CpuCores),
+        "thermal" => Some(Control::Thermal),
         _ => [0, 4, 7].into_iter().find_map(|p| {
             if key == format!("range{p}") {
                 Some(Control::CpuRange(p))
@@ -201,6 +203,27 @@ fn settings(user: u32, op: &str, key: &str, value: Option<&str>) -> Result<Strin
     cli("/system/bin/cmd", &args)
 }
 
+fn read_thermal_sconfig_raw() -> Result<i32, String> {
+    read_trimmed(MI_THERMAL_SCONFIG)
+        .map_err(|error| format!("OEM thermal mode read: {error}"))?
+        .parse::<i32>()
+        .map_err(|error| format!("OEM thermal mode parse: {error}"))
+}
+
+/// When ownership moves between CPU-range and Thermal controls, capture the
+/// pre-override sconfig value rather than the temporary value left by the
+/// previous foreground app.
+fn active_thermal_baseline() -> Option<i32> {
+    let entries = originals().lock().ok()?;
+    if let Some(saved) = entries.get("thermal") {
+        return saved.live.as_i64().map(|value| value as i32);
+    }
+    let (_, saved) = entries.iter().find(|(name, _)| name.starts_with("range"))?;
+    service_control::original(MI_THERMAL_SCONFIG)
+        .and_then(|value| value.as_str().and_then(|raw| raw.parse::<i32>().ok()))
+        .or_else(|| saved.live.get(2).and_then(Value::as_i64).map(|value| value as i32))
+}
+
 struct Adapter {
     captured: BTreeMap<String, Saved>,
 }
@@ -223,11 +246,18 @@ impl Hardware for Adapter {
             Control::CpuRange(p) => json!([
                 read_cpu_cluster_limit(*p as i32, "scaling_min_freq")?,
                 read_cpu_cluster_limit(*p as i32, "scaling_max_freq")?,
-                read_mi_thermal_config_mode().unwrap_or(-1)
+                match active_thermal_baseline() {
+                    Some(mode) => normalize_mi_thermal_config_mode(mode)?,
+                    None => read_mi_thermal_config_mode()?,
+                }
             ]),
             Control::CpuGovernor(p) => json!(read_trimmed(format!(
                 "/sys/devices/system/cpu/cpufreq/policy{p}/scaling_governor"
             ))?),
+            Control::Thermal => json!(match active_thermal_baseline() {
+                Some(mode) => mode,
+                None => read_thermal_sconfig_raw()?,
+            }),
             Control::Refresh => {
                 let user = current_user()?;
                 json!({"user":user,"min":settings(user,"get","min_refresh_rate",None)?,"max":settings(user,"get","peak_refresh_rate",None)?,
@@ -277,6 +307,7 @@ impl Hardware for Adapter {
                 mutate_persisted_state(|s| s.cpu_online_mask = *mask as i32)
             }
             (Control::Refresh, Target::Refresh(hz)) => apply_refresh(*hz),
+            (Control::Thermal, Target::Thermal(mode)) => write_mi_thermal_config_mode(*mode),
             _ => Err("invalid per-app target".into()),
         }
     }
@@ -332,6 +363,20 @@ impl Hardware for Adapter {
                 }
             }
             Control::Refresh => restore_refresh(&saved.live)?,
+            Control::Thermal => {
+                let original = saved
+                    .live
+                    .as_i64()
+                    .ok_or("missing original OEM thermal mode")? as i32;
+                service_control::write(MI_THERMAL_SCONFIG, &original.to_string())
+                    .map_err(|error| format!("OEM thermal mode restore: {error}"))?;
+                let actual = read_thermal_sconfig_raw()?;
+                if actual != original {
+                    return Err(format!(
+                        "OEM thermal mode restore mismatch: requested {original}, live {actual}"
+                    ));
+                }
+            }
         }
         mutate_persisted_state(|state| copy_preference(c, &saved.state, state))?;
         if matches!(c, Control::CpuRange(_)) {
@@ -643,6 +688,7 @@ fn capabilities() -> Result<Capabilities, String> {
         );
     }
     caps.manual_cores = Path::new("/sys/devices/system/cpu/cpu1/online").exists();
+    caps.thermal = Path::new(MI_THERMAL_SCONFIG).exists();
     Ok(caps)
 }
 fn capabilities_json() -> Result<Value, String> {
@@ -652,7 +698,7 @@ fn capabilities_json() -> Result<Value, String> {
         cpu[p.to_string()] = json!({"frequencies":caps.cpu_frequencies.get(&p),"governors":caps.cpu_governors.get(&p)});
     }
     Ok(
-        json!({"touch":caps.touch,"gpu":caps.gpu,"refresh":caps.refresh,"cpu":cpu,"cores":caps.manual_cores}),
+        json!({"touch":caps.touch,"gpu":caps.gpu,"refresh":caps.refresh,"cpu":cpu,"cores":caps.manual_cores,"thermal":caps.thermal}),
     )
 }
 pub(super) fn foreground() -> Result<Option<App>, String> {
@@ -951,9 +997,11 @@ pub(super) fn check_global_command(cmd: &str) -> Result<(), String> {
         } else {
             "range"
         };
-        parts
+        let cpu_range_owned = parts
             .get(2)
-            .is_some_and(|p| entries.contains_key(&format!("{prefix}{p}")))
+            .is_some_and(|p| entries.contains_key(&format!("{prefix}{p}")));
+        cpu_range_owned
+            || (!cmd.starts_with("SET cpu.gov ") && entries.contains_key("thermal"))
     } else {
         false
     };
@@ -1127,6 +1175,12 @@ fn event_reader() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thermal_control_has_a_stable_recovery_journal_key() {
+        assert_eq!(key(&Control::Thermal), "thermal");
+        assert_eq!(control("thermal"), Some(Control::Thermal));
+    }
+
     #[test]
     fn vendor_refresh_only_accepts_existing_numeric_rates() {
         for value in ["60", "90", "120.0", "240"] {
