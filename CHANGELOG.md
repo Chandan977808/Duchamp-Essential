@@ -2,6 +2,22 @@
 
 All notable changes are documented here.
 
+## 3.5.0
+
+### Added
+
+- Added per-app Thermal profiles in Performance → Per-App Controls. Profiles
+  apply the selected OEM `sconfig` mode only while the configured app is in the
+  foreground and restore the captured value when it leaves.
+- Added Battery saver, Social media, Camera, Balance, Light gaming and Heavy
+  gaming thermal choices, plus Follow global. OEM mode 6 is intentionally not
+  exposed because it is the no-limits mode that removes stock CPU thermal
+  algorithms.
+
+### Fixed
+
+- Restored haptic feedback to Game Monitor setting switches.
+
 ## 3.0.0
 
 ### Added

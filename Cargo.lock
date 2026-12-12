@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "duchamp-essential-daemon"
-version = "3.0.0"
+version = "3.5.0"
 dependencies = [
  "cc",
  "serde",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "duchamp-essential-host"
-version = "3.0.0"
+version = "3.5.0"
 dependencies = [
  "jni",
  "serde_json",
