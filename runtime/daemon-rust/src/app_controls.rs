@@ -50,6 +50,8 @@ pub(super) enum Control {
     CpuRange(u8),
     CpuGovernor(u8),
     CpuCores,
+    /// OEM thermal policy selected only while this app owns the foreground.
+    Thermal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +66,7 @@ pub(super) enum Target {
     },
     CpuGovernor(String),
     CpuCores(u8),
+    Thermal(i32),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -88,6 +91,7 @@ pub(super) struct Capabilities {
     pub cpu_frequencies: BTreeMap<u8, BTreeSet<u32>>,
     pub cpu_governors: BTreeMap<u8, BTreeSet<String>>,
     pub manual_cores: bool,
+    pub thermal: bool,
 }
 
 impl Capabilities {
@@ -109,11 +113,24 @@ impl Capabilities {
                     .get(policy)
                     .is_some_and(|table| table.contains(value)),
                 (Control::CpuCores, Target::CpuCores(mask)) => self.manual_cores && mask & 1 != 0,
+                (Control::Thermal, Target::Thermal(mode)) => {
+                    self.thermal && matches!(*mode, 0 | 5 | 7 | 16 | 18 | 19)
+                }
                 _ => false,
             };
             if !supported {
                 return Err(format!("unsupported per-app control: {control:?}"));
             }
+        }
+        let owns_thermal = profile.controls.contains_key(&Control::Thermal);
+        let owns_cpu_range = profile
+            .controls
+            .keys()
+            .any(|control| matches!(control, Control::CpuRange(_)));
+        if owns_thermal && owns_cpu_range {
+            return Err(
+                "Thermal profiles cannot be combined with custom CPU frequency ranges because both use the OEM thermal policy node".into(),
+            );
         }
         Ok(())
     }
@@ -144,7 +161,7 @@ impl Profile {
     pub fn parse(value: &Value) -> Result<Self, String> {
         fields(
             value,
-            &["enabled", "touch", "refresh", "gpu", "cpu", "cores"],
+            &["enabled", "touch", "refresh", "gpu", "cpu", "cores", "thermal"],
         )?;
         let mut profile = Self {
             enabled: boolean(value, "enabled")?,
@@ -165,6 +182,13 @@ impl Profile {
                 _ => return Err(format!("invalid {key}")),
             };
             profile.controls.insert(control, target);
+        }
+        if let Some(thermal) = value.get("thermal").filter(|v| !v.is_null()) {
+            let mode = thermal
+                .as_i64()
+                .filter(|mode| matches!(*mode, 0 | 5 | 7 | 16 | 18 | 19))
+                .ok_or("invalid per-app thermal profile")? as i32;
+            profile.controls.insert(Control::Thermal, Target::Thermal(mode));
         }
         if let Some(cpu) = value.get("cpu").filter(|v| !v.is_null()) {
             fields(cpu, &["0", "4", "7"])?;
@@ -224,6 +248,7 @@ impl Profile {
                 (Control::Refresh, Target::Refresh(v)) => value["refresh"] = json!(v),
                 (Control::Gpu, Target::Gpu(v)) => value["gpu"] = json!(v),
                 (Control::CpuCores, Target::CpuCores(v)) => value["cores"] = json!(v),
+                (Control::Thermal, Target::Thermal(v)) => value["thermal"] = json!(v),
                 (Control::CpuRange(policy), Target::CpuRange { min, max }) => {
                     let key = policy.to_string();
                     if value.get("cpu").is_none() {
@@ -544,6 +569,42 @@ mod tests {
         assert!(!p.controls.contains_key(&Control::CpuGovernor(0)));
         assert_eq!(Profile::parse(&p.json()).unwrap(), p);
     }
+    #[test]
+    fn per_app_thermal_profiles_parse_round_trip_and_validate() {
+        for mode in [5, 7, 16, 0, 19, 18] {
+            let profile = Profile::parse(&json!({"enabled":true,"thermal":mode})).unwrap();
+            assert_eq!(
+                profile.controls.get(&Control::Thermal),
+                Some(&Target::Thermal(mode)),
+            );
+            assert_eq!(Profile::parse(&profile.json()).unwrap(), profile);
+        }
+
+        let profile = Profile::parse(&json!({"enabled":true,"thermal":19})).unwrap();
+        let mut caps = Capabilities::default();
+        caps.thermal = true;
+        assert!(caps.validate(&profile).is_ok());
+        caps.thermal = false;
+        assert!(caps.validate(&profile).is_err());
+
+        for mode in [1, 2, 3, 4, 6, 8, 17, 20, -1] {
+            assert!(Profile::parse(&json!({"thermal":mode})).is_err());
+        }
+    }
+
+    #[test]
+    fn thermal_profile_cannot_share_sconfig_with_custom_cpu_ranges() {
+        let profile = Profile::parse(&json!({
+            "enabled":true,
+            "thermal":7,
+            "cpu":{"0":{"range":[1000,2100]}}
+        })).unwrap();
+        let mut caps = Capabilities::default();
+        caps.thermal = true;
+        caps.cpu_frequencies.insert(0, BTreeSet::from([1000, 2100]));
+        assert!(caps.validate(&profile).is_err());
+    }
+
     #[test]
     fn explicit_oem_is_different_from_follow_global() {
         let p = Profile::parse(&json!({"enabled":true,"touch":0,"refresh":0,"gpu":null})).unwrap();
