@@ -47,6 +47,7 @@ Future<void> show(
                   },
                 },
                 'cores': true,
+                'thermal': true,
               };
             if (cmd == 'GET app.list')
               return <dynamic>[
@@ -185,6 +186,40 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('thermal profile is saved per app and Follow global removes it', (
+    WidgetTester tester,
+  ) async {
+    final List<String> commands = <String>[];
+    await show(tester, commands);
+    await tester.ensureVisible(find.text('com.example.game'));
+    await tester.tap(find.text('com.example.game'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Thermal profile'),
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Performance').first);
+    await tester.tap(find.text('Performance').first);
+    await tester.pumpAndSettle();
+    String latestProfileCommand() => commands.lastWhere(
+      (String command) => command.startsWith('SET app.profile '),
+    );
+    Map<String, dynamic> saved = jsonDecode(
+      latestProfileCommand().substring('SET app.profile '.length),
+    ) as Map<String, dynamic>;
+    expect(saved['profile']['thermal'], 6);
+
+    await tester.ensureVisible(find.text('Follow global').at(2));
+    await tester.tap(find.text('Follow global').at(2));
+    await tester.pumpAndSettle();
+    saved = jsonDecode(
+      latestProfileCommand().substring('SET app.profile '.length),
+    ) as Map<String, dynamic>;
+    expect(saved['profile'].containsKey('thermal'), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('unsupported refresh modes are absent', (
     WidgetTester tester,
   ) async {
