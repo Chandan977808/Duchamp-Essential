@@ -7,7 +7,7 @@ are implemented and installed on the development phone for testing.
 
 Location: Hubs → Performance → Per-App Controls.
 
-Description: “Set individual touch, refresh rate, CPU and GPU controls for each app.”
+Description: “Set individual touch, refresh rate, thermal, CPU and GPU controls for each app.”
 
 Each control starts as **Follow global**. This is different from selecting OEM
 adaptive explicitly. Profiles apply only to the foreground app and Android user
@@ -74,6 +74,18 @@ uses the focused activity summary, not the first floating/resumed window.
 - Global writes are rejected only for the controls currently owned by a profile.
 - Private `app-profiles.json` stores selections; `app-recovery.json` records
   originals before writes. Recovery runs before applying profiles after restart.
+- Thermal profiles own `/sys/devices/virtual/thermal/thermal_message/sconfig`
+  only while the selected app is foregrounded. `Follow global` stores no thermal
+  target; transitions restore the exact captured raw value (including the
+  Xiaomi `-1` sentinel). Supported OEM profile values are 5, 7, 16, 0, 19 and
+  18 for Battery saver, Social media, Camera, Balance, Light gaming and Heavy
+  gaming. Mode 6 is intentionally not exposed: this source identifies it as
+  `MI_THERMAL_NO_LIMITS_MODE`, used to remove stock CPU thermal algorithms.
+  The thermal policy and custom per-app CPU frequency ranges are mutually
+  exclusive because both require ownership of `sconfig`.
+- Thermal overrides are journaled and restored on app exit, profile disable,
+  reset, daemon recovery and service release; global CPU frequency writes are
+  rejected while a per-app thermal override owns the shared node.
 - Refresh restoration preserves original values or their absence, including
   framework replies that describe an unset display mode as `null`.
 - Existing numeric `user_refresh_rate` / `miui_refresh_rate` settings are
